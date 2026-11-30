@@ -50,11 +50,11 @@ connections when many containers start at once.
 Build option: `X0X_CDC=1` adds Felucca's USB serial function (off by default: one plain
 MIDI interface).
 
-The build also generates `build/gen/`: the font, the 909's samples and tables
-(`tools/gen_drum_samples.py`), and the boot splash's baked art (`tools/gen_dwnlo_splash.py`).
-DWNLO has no break bank to build — BREAK is gone, and BLIP sits in its old part slot. The
-build fails if a soft-double routine is linked (a `double` crept in) and checks the image,
-RAM and pool sizes.
+The build also generates `build/gen/`: the font and the 909's samples and tables
+(`tools/gen_drum_samples.py`). The boot splash (`firmware/src/boot_splash.c`) is pure
+procedural fire/text now, not baked art, so there's nothing to generate for it. CHiP-FM1 has
+no break bank to build — BREAK is gone, and MOD sits in its old part slot. The build fails if
+a soft-double routine is linked (a `double` crept in) and checks the image, RAM and pool sizes.
 
 ## Tests
 

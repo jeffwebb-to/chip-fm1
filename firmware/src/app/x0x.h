@@ -67,9 +67,10 @@ void project_flash_changed(void);        /* a restore wrote the flash: the next 
 void ui_init(void);
 void ui_frame(void);
 void ui_input_only(void);
-/* DWNLO: 0 = no splash hold pending; else a plat_ms() deadline ui_frame holds at until, set by
- * dwnlo_splash.c's host/web branch (the device's own animated branch never touches this) */
-extern uint32_t dwnlo_splash_hold_until;
+/* CHiP-FM1: 0 = no splash hold pending; else a plat_ms() deadline ui_frame holds at until, set by
+ * boot_splash.c's host/web branch (the device's own blocking branch never touches this) */
+extern uint32_t boot_splash_hold_until;
+void boot_splash_tick(void);             /* host/web: one more animation frame, from ui_frame() */
 int ui_dirty(void);
 void ui_say(const char *a, const char *b);
 void ui_warn(const char *a, const char *b);   /* ui_say for what did not happen: a screen reader says it whole */

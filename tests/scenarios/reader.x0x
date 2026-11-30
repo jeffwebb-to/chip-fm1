@@ -4,13 +4,13 @@
 wait 300
 said_none
 listen
-said 909. BD (1/2): TUNE 34, ATTACK 13, DECAY 80, P.DPTH 0. STEPS 1-16 ON: NONE
+said DRUMS. KICK: TUNE 34, DECAY 80, PITCH 70, CLICK 40. STEPS 1-16 ON: NONE
 turn K1 3
 wait 400
-said BD  TUNE 37
+said KICK  TUNE 37
 tap EDIT
 wait 400
-said 909. BD (2/2): PITCH 45
+said DRUMS KIT: ACCENT 127
 tapkey w0
 said STEP 1 ON
 tapkey w0
@@ -33,4 +33,4 @@ said SAVE BUTTON. TAP: SAVE EVERYTHING
 release SAVE
 wait 300
 where
-said 909. BD (2/2): PITCH 45. STEPS 1-16 ON: NONE
+said DRUMS KIT: ACCENT 127. STEPS 1-16 ON: NONE

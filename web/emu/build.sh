@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# DWNLO in the browser: the host simulator compiled to WebAssembly (Emscripten), plus its page.
+# CHiP-FM1 in the browser: the host simulator compiled to WebAssembly (Emscripten), plus its page.
 #   [X0X_VERSION=0.4-beta] web/emu/build.sh  ->  build/emu/{index.html, worklet.js, x0x.wasm}
 # Same sources and flags as host/build_host.sh (-ffp-contract=off, like the device).
 set -e
@@ -8,9 +8,8 @@ cd "$(dirname "$0")/../.."
 mkdir -p build/gen build/emu
 [ -f build/gen/felucca_font.h ] || python3 tools/gen_font.py build/gen/felucca_font.h >/dev/null
 [ -f build/gen/x0x_drum_samples.h ] || python3 tools/gen_drum_samples.py build/gen/x0x_drum_samples.h >/dev/null
-[ -f build/gen/dwnlo_splash_art.h ] || python3 tools/gen_dwnlo_splash.py build/gen/dwnlo_splash_art.h >/dev/null
 python3 tools/gen_words.py firmware/words.tsv web/words build/gen/ann_words.h >/dev/null
-U="firmware/src/dsp/drum909.c firmware/src/dsp/drum808.c firmware/src/dsp/bass303.c firmware/src/dsp/bass808m.c firmware/src/dsp/blip.c
+U="firmware/src/dsp/drums.c firmware/src/dsp/dmg.c firmware/src/dsp/sid.c firmware/src/dsp/adlib.c firmware/src/dsp/mod.c
    firmware/src/dsp/fxbus.c firmware/src/dsp/master.c firmware/src/seq/sequencer.c firmware/src/seq/tb3po.c
    firmware/src/seq/pattern.c firmware/src/seq/motion.c firmware/src/app/engine.c"
 # shellcheck disable=SC2086

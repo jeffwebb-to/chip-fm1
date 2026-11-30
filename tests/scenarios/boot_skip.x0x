@@ -1,0 +1,9 @@
+# CHiP-FM1's boot splash (firmware/src/boot_splash.c) is skippable: any key or button press ends
+# the hold immediately instead of waiting out the full ~3.6 s run (ui.c's ui_frame()). Letting it
+# play out does the same once it elapses - see dwnlo_boot_hold.x0x for that path.
+wait 500
+expect splash 1
+tapkey w0
+wait 100
+expect splash 0
+expect view 1

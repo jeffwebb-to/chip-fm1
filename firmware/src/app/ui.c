@@ -13,9 +13,9 @@
 #include "x0x.h"
 #include "../dsp/fastmath.h"
 #include "../dsp/master.h"
-#include "../dsp/bass303.h"                    /* BASS303_* (the 303's pages) */
-#include "../dsp/bass808m.h"                   /* M808_* (DWNLO: the melodic 808 bass, 303B's old slot) */
-#include "../dsp/blip.h"                       /* BLIP_* (DWNLO: blip, BREAK's old slot) */
+#include "../dsp/sid.h"                        /* SID_* (303 A's pages) */
+#include "../dsp/adlib.h"                      /* ADLIB_* (the melodic 808 bass's old slot, "303 B") */
+#include "../dsp/mod.h"                        /* MOD_* (blip's old slot, BREAK's before that) */
 #include "undo.c"
 
 /* ================================================================ model === */
@@ -27,8 +27,8 @@ enum { V_HOME, V_PART, V_GEN, V_FX, V_MIX, V_GLO, V_SONG, V_PERF, V_SEQ, NVIEWS 
 static const char *const VIEW_N[NVIEWS] = {"HOME", "", "TB-3PO", "FX", "MIX", "GLOBAL", "SONG", "PERF", "SEQ"};
 static const uint16_t PART_COL[NPARTS] = {RGB(255, 150, 40), RGB(255, 72, 64), RGB(130, 240, 90), RGB(70, 205, 255),
                                           RGB(214, 120, 255)};
-static const char *const PART_N[NPARTS] = {"909", "808", "303", "808B", "BLIP"};
-static const char *const PART_S[NPARTS] = {"909", "808", "303", "808B", "BLIP"};  /* 4 chars: lane labels */
+static const char *const PART_N[NPARTS] = {"DRUMS", "DMG", "SID", "ADLIB", "MOD"};
+static const char *const PART_S[NPARTS] = {"DRUM", "DMG", "SID", "ADLB", "MOD"};  /* 4 chars: lane labels */
 
 /* overlays drawn over the main area */
 enum { O_NONE, O_LIST, O_ASK };
@@ -62,7 +62,8 @@ typedef struct {
     int8_t chain_first;
     uint32_t enc_t[NE];
     uint8_t enc_run[NE];               /* quick detents in a row (acceleration waits for a spin) */
-    char msg[32];                       /* longest toast was 27 + nul; ABOUT's "DWNLO .. MEM ..% CPU ..%" needs more */
+    char msg[48];                       /* longest toast was 27 + nul; ABOUT's "CHiP-FM1 .. MEM ..% CPU ..%"
+                                          * needs more still - CHiP-FM1's name is 3 characters longer than DWNLO's */
     uint32_t msg_until;
     int8_t touched;                    /* knob cell being turned (4 = tempo), -1 none */
     uint32_t touch_until;
@@ -131,7 +132,7 @@ static song_t *song(void) { return &proj.arr.song; }
  * knob dispatch (engine.c) doesn't care about pattern-data shape, only the step editor does. */
 static int is_303(void) { return ui.part == PART_303A || ui.part == PART_303B; }
 static int is_blip(void) { return ui.part == PART_BRK; }
-static int is_drum(void) { return ui.part == PART_909 || ui.part == PART_808; }
+static int is_drum(void) { return ui.part == PART_DRUMS || ui.part == PART_808; }
 static int bidx(void) { return ui.part == PART_303B ? 1 : 0; }
 static int kbd_on(void) { return is_303() && (ui.rec || ui.freeplay[bidx()]); }   /* the keys a keyboard */
 static uint8_t kbd_held_note[NBASS];
@@ -224,13 +225,13 @@ static const x0x_param_t SEQ_P[NSQ] = {
 };
 static const x0x_param_t ACT_P[] = {
     {"", 0, 0, 0}, {"SAVE PROJECT", 0, 0, 0}, {"CLEAR THIS PART", 0, 0, 0}, {"CLEAR PATTERN", 0, 0, 0},
-    {"COPY PATTERN", 0, 0, 0}, {"FACTORY RESET", 0, 0, 0}, {"ABOUT DWNLO", 0, 0, 0}, {"INSERT BAR", 0, 0, 0},
+    {"COPY PATTERN", 0, 0, 0}, {"FACTORY RESET", 0, 0, 0}, {"ABOUT CHIP-FM1", 0, 0, 0}, {"INSERT BAR", 0, 0, 0},
     {"DELETE BAR", 0, 0, 0}, {"CLEAR SONG", 0, 0, 0}, {"PERFORMANCE", 0, 0, 0}, {"RUN PERF TEST", 0, 0, 0},
 };
 static const x0x_param_t STALLS_P = {"STALLS", 1, 0, ONOFF_N};
 static const x0x_param_t MIDICH_P[NPARTS] = {   /* 0 = OFF (no notes in or out), 1-16 */
-    {"909 MIDI CH", 16, 10, 0}, {"808 MIDI CH", 16, 11, 0}, {"303 MIDI CH", 16, 2, 0}, {"808B MIDI CH", 16, 3, 0},
-    {"BLIP MIDI CH", 16, 4, 0}};
+    {"DRUMS MIDI CH", 16, 10, 0}, {"DMG MIDI CH", 16, 11, 0}, {"SID MIDI CH", 16, 2, 0}, {"ADLIB MIDI CH", 16, 3, 0},
+    {"MOD MIDI CH", 16, 4, 0}};
 static const char *const OUT_N[] = {"NORMAL", "LOUD"};
 static const x0x_param_t OUT_P = {"OUTPUT", 1, 0, OUT_N};
 static const char *const USBA_N[] = {"FOLLOWS KNOB", "FULL"};
@@ -242,8 +243,8 @@ static const x0x_param_t SREP_P = {"REPEAT", 7, 0, 0};    /* the bar plays 1-8 t
 static const char *const BATT_N[] = {"EMPTY", "1/3", "2/3", "FULL", "USB POWER", "..."};
 static const x0x_param_t BATT_P = {"BATTERY", 5, 0, BATT_N};   /* read only (plat_battery) */
 static const x0x_param_t SONG_P[] = {
-    {"909", NPAT - 1, 0, 0}, {"808", NPAT - 1, 0, 0}, {"303", NPAT - 1, 0, 0}, {"808B", NPAT - 1, 0, 0},
-    {"BLIP", NPAT - 1, 0, 0},
+    {"DRUMS", NPAT - 1, 0, 0}, {"DMG", NPAT - 1, 0, 0}, {"SID", NPAT - 1, 0, 0}, {"ADLIB", NPAT - 1, 0, 0},
+    {"MOD", NPAT - 1, 0, 0},
     {"LENGTH", NSONG, 0, 0},
 };
 
@@ -316,7 +317,7 @@ static int pref_get(pref_t r)
     pattern_t *p = cur_pat();
     switch (r.kind) {
     case R_ENG: return proj.sound.v[r.a][r.b][r.c];
-    case R_SWING: return pat_of(PART_909)->swing;
+    case R_SWING: return pat_of(PART_DRUMS)->swing;
     case R_DLEN: return pat_of(r.a)->drum[r.a].len - 1;
     case R_DRATE: return pat_of(r.a)->drum[r.a].rate;
     case R_BLEN: return pat_of(NKIT + r.a)->bass[r.a].len - 1;
@@ -384,7 +385,7 @@ static void pref_set(pref_t r, int v)
         else if (r.a == T_MST && r.c == MST_DJF)
             master_djf_pots(v, &proj.sound.v[T_MST][0][MST_MODE], &proj.sound.v[T_MST][0][MST_CUTOFF]);
         break;
-    case R_SWING: pat_of(PART_909)->swing = (uint8_t)v; break;
+    case R_SWING: pat_of(PART_DRUMS)->swing = (uint8_t)v; break;
     case R_DLEN: pat_of(r.a)->drum[r.a].len = (uint8_t)(v + 1); break;
     case R_DRATE: pat_of(r.a)->drum[r.a].rate = (uint8_t)v; break;
     case R_BLEN: pat_of(NKIT + r.a)->bass[r.a].len = (uint8_t)(v + 1); break;
@@ -498,14 +499,14 @@ static int in_pattern(pref_t r)
 /* a knob's label: mixer refs name their part */
 static const char *pref_name(pref_t r)
 {
-    static const char *const MIXN[NPARTS][MX_NPARAMS] = {{"909", "909 RV", "909 DL", "909 PAN"},
-                                                         {"808", "808 RV", "808 DL", "808 PAN"},
-                                                         {"303", "303 REV", "303 DLY", "303 PAN"},
-                                                         {"808B", "8B REV", "8B DLY", "8B PAN"},
-                                                         {"BLIP", "BL RV", "BL DLY", "BL PAN"}};
-    static const char *const PATN[6][3] = {{"909 LEN", "808 LEN", "808 LEN"}, {"909 RATE", "808 RATE", "808 RATE"},
-                                           {"303 LEN", "8B LEN", "BL LEN"}, {"303 RATE", "8B RATE", "BL RATE"},
-                                           {"303 DIR", "8B DIR", "BL DIR"}, {"303 TRANSP", "8B TRANSP", "BL TRANSP"}};
+    static const char *const MIXN[NPARTS][MX_NPARAMS] = {{"DRUMS", "DRUMS RV", "DRUMS DL", "DRUMS PAN"},
+                                                         {"DMG", "DMG RV", "DMG DL", "DMG PAN"},
+                                                         {"SID", "SID REV", "SID DLY", "SID PAN"},
+                                                         {"ADLIB", "AL REV", "AL DLY", "AL PAN"},
+                                                         {"MOD", "MOD RV", "MOD DLY", "MOD PAN"}};
+    static const char *const PATN[6][3] = {{"DRUMS LEN", "DMG LEN", "DMG LEN"}, {"DRUMS RATE", "DMG RATE", "DMG RATE"},
+                                           {"SID LEN", "AL LEN", "MOD LEN"}, {"SID RATE", "AL RATE", "MOD RATE"},
+                                           {"SID DIR", "AL DIR", "MOD DIR"}, {"SID TRANSP", "AL TRANSP", "MOD TRANSP"}};
     static const char *const CHN[MX_NPARAMS] = {"LEVEL", "REV", "DLY", "PAN"};
     const x0x_param_t *d = pref_desc(r);
     static const char *const SEQN[6] = {"LENGTH", "RATE", "LENGTH", "RATE", "DIRECTION", "TRANSP"};
@@ -513,7 +514,7 @@ static const char *pref_name(pref_t r)
         return ui.view == V_SEQ ? SEQN[r.kind - R_DLEN] : PATN[r.kind - R_DLEN][r.a];
     if (r.kind == R_ENG && r.a == T_MIX && ui.view == V_MIX && r.c < MX_NPARAMS)
         return CHN[r.c];                               /* MIX's PARTS: the picked part's */
-    if (r.kind == R_ENG && (r.a == T_909 || r.a == T_808) && r.b == NDRUM && r.c == 1)
+    if (r.kind == R_ENG && (r.a == T_DRUMS || r.a == T_808) && r.b == NDRUM && r.c == 1)
         return "ACCENT";                               /* the kits' depth of accents */
     if (r.kind == R_ENG && r.a == T_MIX && r.b < NPARTS && r.c < MX_NPARAMS)
         return MIXN[r.b][r.c];
@@ -532,9 +533,9 @@ static const char *pref_name(pref_t r)
         default: break;
         }
     }
-    if (r.kind == R_ENG && (r.a == T_909 || r.a == T_808) && r.b < NDRUM && ui.view == V_MIX && ui.overlay == O_LIST) {
-        static char t[24];                             /* MIX's list: whose track ("909 BD LEVEL") */
-        put_s(put_s(put_s(put_s(t, r.a == T_909 ? "909 " : "808 "), engine_voice_name(r.a, r.b)), " "), d ? d->name : "");
+    if (r.kind == R_ENG && (r.a == T_DRUMS || r.a == T_808) && r.b < NDRUM && ui.view == V_MIX && ui.overlay == O_LIST) {
+        static char t[24];                             /* MIX's list: whose track ("DRUMS KICK LEVEL") */
+        put_s(put_s(put_s(put_s(t, r.a == T_DRUMS ? "DRUMS " : "808 "), engine_voice_name(r.a, r.b)), " "), d ? d->name : "");
         return t;
     }
     return d ? d->name : "";
@@ -549,7 +550,7 @@ static int is_pan(pref_t r)
     if (r.a == T_MIX)
         return r.c == MX_PAN;
     d = pref_desc(r);
-    return (r.a == T_909 || r.a == T_808) && d && d->name[0] == 'P' && d->name[1] == 'a' && d->name[2] == 'n' &&
+    return (r.a == T_DRUMS || r.a == T_808) && d && d->name[0] == 'P' && d->name[1] == 'a' && d->name[2] == 'n' &&
            !d->name[3];
 }
 
@@ -736,7 +737,7 @@ static pref_t find_ref(int t, int v, const char *n)
 }
 
 /* a drum track: its sound, four knobs a page (its DRIVE and DIST: SEL's list; its level, pan and sends:
- * MIX's 909 MIX / 808 MIX page) */
+ * MIX's DRUMS MIX / 808 MIX page) */
 static void add_track_pages(int t, int v)
 {
     const char *nm = engine_voice_name(t, v);
@@ -775,7 +776,8 @@ static void build_pages(void)
         pg_grp = GR_PAT;
         if (is_drum())
             add_page("SEQUENCE", PR(R_DLEN, p, 0, 0), PR(R_DRATE, p, 0, 0), NONE, NONE);   /* (the swing: HOME's, all parts') */
-        else if (is_blip()) {    /* DWNLO: blip - length/rate only, no dir/transpose/KEYS page */
+        else if (is_blip()) {    /* DWNLO/CHiP-FM1: MOD (was blip) - length/rate only, no
+                                   * dir/transpose/KEYS page */
             add_page("STEPS", PR(R_BLIPLEN, 0, 0, 0), PR(R_BLIPRATE, 0, 0, 0), NONE, NONE);
             pg_grp = GR_NONE;
         } else {
@@ -786,34 +788,47 @@ static void build_pages(void)
         break;
     case V_PART:                                       /* the part's sound */
         if (is_drum()) {
-            int t = p == PART_909 ? T_909 : T_808;
+            int t = p == PART_DRUMS ? T_DRUMS : T_808;
             add_track_pages(t, ui.sel[p]);
             pg_grp = GR_KIT;
-            if (p == PART_909)                         /* (the kit's gain: the mixer's level does it) */
-                add_page("KIT", PR(R_ENG, T_909, NDRUM, 1), NONE, NONE, NONE);
+            if (p == PART_DRUMS)                         /* (the kit's gain: the mixer's level does it) */
+                add_page("KIT", PR(R_ENG, T_DRUMS, NDRUM, 1), NONE, NONE, NONE);
             else
                 add_page("KIT", PR(R_ENG, T_808, NDRUM, 1), NONE, NONE, NONE);
-        } else if (is_303() && b == 1) {    /* DWNLO: m808, one page - the device only has KNOB 1-4 */
+        } else if (is_303() && b == 1) {    /* CHiP-FM1: ADLIB (was m808), in the melodic 808
+                                              * bass's old slot - two pages plus MORE for the rest */
             pg_grp = GR_SOUND;
-            add_page("SOUND", PR(R_ENG, T_303, 1, M808_TUNE), PR(R_ENG, T_303, 1, M808_DECAY),
-                     PR(R_ENG, T_303, 1, M808_DRIVE), PR(R_ENG, T_303, 1, M808_GLIDE));
-        } else if (is_blip()) {    /* DWNLO: blip, in BREAK's old slot - still T_303 voice 2 for
-                                     * knobs (engine.c's dispatch doesn't care about pattern-data shape) */
+            add_page("SOUND", PR(R_ENG, T_303, 1, ADLIB_TUNE), PR(R_ENG, T_303, 1, ADLIB_DECAY),
+                     PR(R_ENG, T_303, 1, ADLIB_FMDEPTH), PR(R_ENG, T_303, 1, ADLIB_RATIO));
+            add_page("FM", PR(R_ENG, T_303, 1, ADLIB_FEEDBACK), PR(R_ENG, T_303, 1, ADLIB_CWAVE),
+                     PR(R_ENG, T_303, 1, ADLIB_MWAVE), PR(R_ENG, T_303, 1, ADLIB_GLIDE));
+            more(PR(R_ENG, T_303, 1, ADLIB_DRIVE));
+            more(PR(R_ENG, T_303, 1, ADLIB_DRVTYPE));
+        } else if (is_blip()) {    /* CHiP-FM1: MOD (was blip), in BREAK's old slot - still T_303
+                                     * voice 2 for knobs (engine.c's dispatch doesn't care about
+                                     * pattern-data shape) */
             pg_grp = GR_SOUND;
-            add_page("SOUND", PR(R_ENG, T_303, 2, BLIP_TUNE), PR(R_ENG, T_303, 2, BLIP_DECAY),
-                     PR(R_ENG, T_303, 2, BLIP_BRIGHT), PR(R_ENG, T_303, 2, BLIP_GLIDE));
-            add_page("LFO", PR(R_ENG, T_303, 2, BLIP_LRATE), PR(R_ENG, T_303, 2, BLIP_LDEPTH),
-                     PR(R_ENG, T_303, 2, BLIP_CUTOFF), NONE);
+            add_page("SOUND", PR(R_ENG, T_303, 2, MOD_TUNE), PR(R_ENG, T_303, 2, MOD_DECAY),
+                     PR(R_ENG, T_303, 2, MOD_BRIGHT), PR(R_ENG, T_303, 2, MOD_GLIDE));
+            add_page("LFO", PR(R_ENG, T_303, 2, MOD_LRATE), PR(R_ENG, T_303, 2, MOD_LDEPTH),
+                     PR(R_ENG, T_303, 2, MOD_CUTOFF), NONE);
+            more(PR(R_ENG, T_303, 2, MOD_ARPX));
+            more(PR(R_ENG, T_303, 2, MOD_ARPY));
+            more(PR(R_ENG, T_303, 2, MOD_ARPSPEED));
         } else {
             pg_grp = GR_SOUND;
-            add_page("TONE", PR(R_ENG, T_303, b, BASS303_CUTOFF), PR(R_ENG, T_303, b, BASS303_RESO),
-                     PR(R_ENG, T_303, b, BASS303_ENVMOD), PR(R_ENG, T_303, b, BASS303_DECAY));
-            add_page("VOICE", PR(R_ENG, T_303, b, BASS303_ACCENT), PR(R_ENG, T_303, b, BASS303_WAVE),
-                     PR(R_ENG, T_303, b, BASS303_DRIVE), PR(R_ENG, T_303, b, BASS303_SLIDE));
-            more(PR(R_ENG, T_303, b, BASS303_TUNE));
-            more(PR(R_ENG, T_303, b, BASS303_VOLUME));
-            more(PR(R_ENG, T_303, b, BASS303_DRVTYPE));
-            more(PR(R_ENG, T_303, b, BASS303_ACCDEC));
+            add_page("TONE", PR(R_ENG, T_303, b, SID_CUTOFF), PR(R_ENG, T_303, b, SID_RESO),
+                     PR(R_ENG, T_303, b, SID_ENVMOD), PR(R_ENG, T_303, b, SID_DECAY));
+            add_page("VOICE", PR(R_ENG, T_303, b, SID_ACCENT), PR(R_ENG, T_303, b, SID_WAVE),
+                     PR(R_ENG, T_303, b, SID_DRIVE), PR(R_ENG, T_303, b, SID_SLIDE));
+            more(PR(R_ENG, T_303, b, SID_TUNE));
+            more(PR(R_ENG, T_303, b, SID_VOLUME));
+            more(PR(R_ENG, T_303, b, SID_DRVTYPE));
+            more(PR(R_ENG, T_303, b, SID_ACCDEC));
+            more(PR(R_ENG, T_303, b, SID_PWMRATE));
+            more(PR(R_ENG, T_303, b, SID_PWMDEPTH));
+            more(PR(R_ENG, T_303, b, SID_ARPMODE));
+            more(PR(R_ENG, T_303, b, SID_ARPRATE));
         }
         break;
     case V_GEN:
@@ -837,8 +852,8 @@ static void build_pages(void)
         add_page("PARTS", PR(R_ENG, T_MIX, ui.mixsel, MX_LEVEL), PR(R_ENG, T_MIX, ui.mixsel, MX_PAN),
                  PR(R_ENG, T_MIX, ui.mixsel, MX_REV), PR(R_ENG, T_MIX, ui.mixsel, MX_DLY));
         for (p = 0; p < NKIT; p++) {                    /* each drum machine's tracks: LEVEL, PAN, REV, DLY */
-            int t = p ? T_808 : T_909, v = ui.sel[p];
-            add_page(p ? "808 MIX" : "909 MIX", find_ref(t, v, "Level"), find_ref(t, v, "Pan"), find_ref(t, v, "Rev"),
+            int t = p ? T_808 : T_DRUMS, v = ui.sel[p];
+            add_page(p ? "808 MIX" : "DRUMS MIX", find_ref(t, v, "Level"), find_ref(t, v, "Pan"), find_ref(t, v, "Rev"),
                      find_ref(t, v, "Dly"));
         }
         add_page("MASTER", PR(R_ENG, T_FX, 0, FX_DRIVE), PR(R_ENG, T_MST, 0, MST_COMP1), PR(R_ENG, T_MST, 0, MST_PUMP),
@@ -860,7 +875,7 @@ static void build_pages(void)
         add_page("PERF", PR(R_STALLS, 0, 0, 0), NONE, NONE, NONE);
         break;
     case V_SONG:
-        add_page("BAR", PR(R_SBAR, 0, 0, 0), PR(R_SPAT, PART_909, 0, 0), PR(R_SPAT, PART_808, 0, 0),
+        add_page("BAR", PR(R_SBAR, 0, 0, 0), PR(R_SPAT, PART_DRUMS, 0, 0), PR(R_SPAT, PART_808, 0, 0),
                  PR(R_SPAT, PART_303A, 0, 0));
         add_page("BAR", PR(R_SBAR, 0, 0, 0), PR(R_SPAT, PART_303B, 0, 0), PR(R_SPAT, PART_BRK, 0, 0),
                  PR(R_SREP, 0, 0, 0));
@@ -875,11 +890,20 @@ static void build_pages(void)
 
 static int cur_page(void) { return *page_of(ui.view); }
 
+static int strcmp_s(const char *a, const char *b);
+
 /* MIX's page of a drum machine's tracks: which machine (0 / 1), -1 = not one */
 static int drum_mix_page(void)
 {
-    const char *t = pg.title[cur_page()];
-    return ui.view == V_MIX && t[4] == 'M' && t[5] == 'I' && t[6] == 'X' ? (t[0] == '8') : -1;
+    const char *t;
+    if (ui.view != V_MIX)
+        return -1;
+    t = pg.title[cur_page()];
+    if (!strcmp_s(t, "DRUMS MIX"))
+        return 0;
+    if (!strcmp_s(t, "808 MIX"))
+        return 1;
+    return -1;
 }
 
 /* a drum machine's page of the selected track's own sound (not the whole kit's: SENDS, PART, KIT) */
@@ -910,7 +934,7 @@ static void list_add(pref_t r)
 /* a list section's name: whose values follow */
 static void hdr_name(int g, char *t)
 {
-    const char *who = is_drum() ? engine_voice_name(ui.part == PART_909 ? T_909 : T_808, ui.sel[ui.part]) : PART_N[ui.part];
+    const char *who = is_drum() ? engine_voice_name(ui.part == PART_DRUMS ? T_DRUMS : T_808, ui.sel[ui.part]) : PART_N[ui.part];
     switch (g) {
     case GR_TRACK: put_s(put_s(t, who), ": THIS TRACK"); break;
     case GR_TMIX: put_s(put_s(t, who), ": TRACK MIX"); break;
@@ -1063,8 +1087,8 @@ static int copy_part(int dst, int src, int part)
     int k, rc = 0;
     if (part < NKIT) {
         d->drum[part] = a->drum[part];
-        if (part == PART_909)
-            d->swing = a->swing;                      /* the 909 is the bar: its groove goes with it */
+        if (part == PART_DRUMS)
+            d->swing = a->swing;                      /* the DRUMS is the bar: its groove goes with it */
     } else if (part == PART_BRK)
         d->blip = a->blip;                            /* DWNLO: blip */
     else
@@ -1143,7 +1167,7 @@ static int help_lines(int b, const char *l[HELP_LINES])
         break;
     case B_SAVE: {                                   /* the pattern a copy takes */
         static char cp[40], cl[32];
-        put_s(put_i(put_s(cp, "+ WHITE KEY: PASTE P"), seq.ppat[PART_909] + 1), " THERE");
+        put_s(put_i(put_s(cp, "+ WHITE KEY: PASTE P"), seq.ppat[PART_DRUMS] + 1), " THERE");
         put_s(put_s(cl, "+ REC: CLEAR "), PART_N[ui.part]);
         L("TAP: SAVE EVERYTHING"); L(cp); L(ui.pbank ? "    TO P17-32 (+ OCT-: P1-16)" : "    TO P1-16 (+ OCT+: P17-32)"); L(cl);
         L("+ KNOB: FORGET ITS MOTION"); L(proj.set.autosave_off ? "AUTOSAVE IS OFF" : "STOPPED: SAVES BY ITSELF");
@@ -1191,7 +1215,7 @@ static void copy_tick(uint32_t btn, uint32_t keys)
     if (!said && btn == m && !keys && !(ui.btn_used & m) && ui.overlay != O_ASK &&
         plat_ms() - ui.down_t[B_SAVE] >= COPY_HOLD && (int32_t)(ui.turn_t - ui.down_t[B_SAVE]) <= 0) {
         char t[16];
-        put_s(put_i(put_s(t, "P"), seq.ppat[PART_909] + 1), " COPIED");
+        put_s(put_i(put_s(t, "P"), seq.ppat[PART_DRUMS] + 1), " COPIED");
         say(t, 0);
         said = 1;
     }
@@ -1255,7 +1279,7 @@ static void undo_changed(uint32_t off, uint32_t len)
     }
 }
 
-/* what an undo step touched, in words: "909 P3", "SOUND", "SONG", "MOTION" */
+/* what an undo step touched, in words: "DRUMS P3", "SOUND", "SONG", "MOTION" */
 static void undo_name(uint32_t lo, uint32_t hi, char *t)
 {
     const uint32_t p0 = __builtin_offsetof(project_t, pat), a0 = __builtin_offsetof(project_t, arr),
@@ -1377,13 +1401,14 @@ static void perf_window(int force)
     perf.have = 1;
 }
 
-/* the test's patterns: 0 the factory loop (909 kick, clap, open hats; 303 A; the break), 1 all five,
+/* the test's patterns: 0 the factory loop (kick, clap, open hats; 303 A; the break), 1 all five,
  * 2 everything dense */
 static void perf_build(void)
 {
-    /* the tracks in key order (pattern.h): 909 BD SD LT MT HT RS CP CH OH CR RD, 808 ... CB CY OH CH */
-    enum { DR_BD, DR_SD, DR_LT, DR_MT, DR_HT, DR_RS, DR_CP, DR_CH, DR_OH, DR_CR, DR_RD };
-    enum { D8_BD, D8_SD, D8_LT, D8_MT, D8_HT, D8_RS, D8_CP, D8_CB, D8_CY, D8_OH, D8_CH };
+    /* the tracks in key order (pattern.h): DRUMS KICK SNARE CLHAT OPHAT TOMLO TOMHI RIM CLAP METAL
+     * LASER GLITCH, DMG KICK SNARE CLHAT OPHAT TOMLO TOMHI RIM CLAP BLEEP ZAP ARPCHIRP */
+    enum { DK_KICK, DK_SNARE, DK_CLHAT, DK_OPHAT, DK_TOMLO, DK_TOMHI, DK_RIM, DK_CLAP, DK_METAL, DK_LASER, DK_GLITCH };
+    enum { G8_KICK, G8_SNARE, G8_CLHAT, G8_OPHAT, G8_TOMLO, G8_TOMHI, G8_RIM, G8_CLAP, G8_BLEEP, G8_ZAP, G8_ARPCHIRP };
     int i;
     for (i = 0; i < 3; i++) {
         pattern_t *p = &perf_bench[i];
@@ -1392,28 +1417,28 @@ static void perf_build(void)
         tb3po_generate(&p->bass[0]);
         if (i)
             tb3po_generate(&p->bass[1]);
-        a->hit[DR_BD][0] = 0x1111u;
-        a->hit[DR_CP][0] = 0x1010u;
-        a->hit[DR_OH][0] = 0x4444u;
+        a->hit[DK_KICK][0] = 0x1111u;
+        a->hit[DK_CLAP][0] = 0x1010u;
+        a->hit[DK_OPHAT][0] = 0x4444u;
         a->accent[0] = 0x0101u;
         if (i >= 1) {
-            b->hit[D8_BD][0] = 0x1111u;
-            b->hit[D8_CP][0] = 0x1010u;
-            b->hit[D8_CH][0] = 0x1111u;
-            b->hit[D8_OH][0] = 0x4444u;
-            b->hit[D8_CB][0] = 0x0808u;
+            b->hit[G8_KICK][0] = 0x1111u;
+            b->hit[G8_CLAP][0] = 0x1010u;
+            b->hit[G8_CLHAT][0] = 0x1111u;
+            b->hit[G8_OPHAT][0] = 0x4444u;
+            b->hit[G8_BLEEP][0] = 0x0808u;
         }
         if (i == 2) {
-            a->hit[DR_SD][0] = 0x1010u;
-            a->hit[DR_CH][0] = 0xFFFFu;
-            a->hit[DR_CR][0] = 0x0001u;
-            a->hit[DR_RD][0] = 0x1111u;
-            a->hit[DR_LT][0] = 0x4000u;
+            a->hit[DK_SNARE][0] = 0x1010u;
+            a->hit[DK_CLHAT][0] = 0xFFFFu;
+            a->hit[DK_METAL][0] = 0x0001u;
+            a->hit[DK_LASER][0] = 0x1111u;
+            a->hit[DK_TOMLO][0] = 0x4000u;
             a->accent[0] = 0x1111u;
-            b->hit[D8_SD][0] = 0x1010u;
-            b->hit[D8_CH][0] = 0xFFFFu;
-            b->hit[D8_CY][0] = 0x0101u;
-            b->hit[D8_LT][0] = 0x8080u;
+            b->hit[G8_SNARE][0] = 0x1010u;
+            b->hit[G8_CLHAT][0] = 0xFFFFu;
+            b->hit[G8_ARPCHIRP][0] = 0x0101u;
+            b->hit[G8_TOMLO][0] = 0x8080u;
         }
     }
 }
@@ -1498,7 +1523,7 @@ static void perf_test_tick(void)
             perf_test_abort();
             return;
         }
-        if (now - perf.test_t0 >= 1000u && seq.ppat[PART_909] == perf.test) {
+        if (now - perf.test_t0 >= 1000u && seq.ppat[PART_DRUMS] == perf.test) {
             perf_window(1);
             perf.phase = 2;
             perf.test_t0 = now;
@@ -1547,7 +1572,9 @@ static void set_view(int v);
 
 static void run_action(int act, int arg)
 {
-    char t[32], *q;
+    /* 48, not 32: ABOUT's "CHiP-FM1 " + X0X_VERSION + "  MEM 100%  CPU 100%" can run past 32
+     * once the brand name grew from DWNLO's 6 characters to CHiP-FM1's 9 */
+    char t[48], *q;
     switch (act) {
     case ACT_SAVE: save_project(); break;
     case ACT_CLEAR_PART:
@@ -1572,7 +1599,7 @@ static void run_action(int act, int arg)
             if (seq.ppat[i] != dst)
                 rc |= copy_part(dst, seq.ppat[i], i);
         mark_dirty();
-        q = put_i(put_s(t, "P"), seq.ppat[PART_909] + 1);
+        q = put_i(put_s(t, "P"), seq.ppat[PART_DRUMS] + 1);
         put_i(put_s(q, " PASTED TO P"), dst + 1);
         if (rc)
             warn("MOTION FULL: NOT ALL PASTED", 0);
@@ -1621,7 +1648,7 @@ static void run_action(int act, int arg)
         say("PERF TEST: 15 SECONDS", 0);
         break;
     case ACT_ABOUT:
-        q = put_s(t, "DWNLO " X0X_VERSION "  MEM ");
+        q = put_s(t, "CHiP-FM1 " X0X_VERSION "  MEM ");
         q = put_s(put_i(q, project_mem_pct()), "%  CPU ");
         put_s(put_i(q, (int)plat_cpu_pct()), "%");
         say(t, 0);
@@ -2111,7 +2138,7 @@ static int track_muted(int km, int v) { return (int)(seq.vmute >> (km * NDRUM + 
 static void mute_track(int km, int v)                /* one drum track on / off */
 {
     seq.vmute ^= 1u << (km * NDRUM + v);
-    say(track_muted(km, v) ? "MUTED " : "UNMUTED ", engine_voice_name(km ? T_808 : T_909, v));
+    say(track_muted(km, v) ? "MUTED " : "UNMUTED ", engine_voice_name(km ? T_808 : T_DRUMS, v));
 }
 
 static void key_event(int k, int down)
@@ -2512,7 +2539,7 @@ static void input(void)
         }
     }
     if ((e = enc(EN_PRESET)) != 0) {             /* PRESETS: a part's screen, that part; else all five */
-        int part = part_view() ? ui.part : PART_909, c = seq_cue_of(&seq, part);
+        int part = part_view() ? ui.part : PART_DRUMS, c = seq_cue_of(&seq, part);
         int p = (c >= 0 ? c : seq.ppat[part]) + (e > 0 ? 1 : -1);
         p = p < 0 ? 0 : p >= NPAT ? NPAT - 1 : p;
         seq_chain(&seq, 0, 0);
@@ -2697,7 +2724,7 @@ static const capm_t *caps(const felucca_font_t *f)
     }
     return &capm[i];
 }
-/* parts of a line ("A 909 GR", "B 909 FL") with a real gap between them: a proportional face's
+/* parts of a line ("A DRUMS GR", "B DRUMS FL") with a real gap between them: a proportional face's
  * space is too narrow to separate them. A NULL ends the list. */
 static int32_t segs(int32_t x, int32_t y, const felucca_font_t *f, uint16_t c, int32_t gap, const char *a,
                     const char *b, const char *d, const char *e)
@@ -2954,12 +2981,12 @@ static void draw_header(void)
             x = cv_text(x, vc(&FONT_S, 1, 17), &FONT_S, ui.rec ? "KEYS" : "FREE PLAY", C_AMB) + 6;
     } else {
         x = cv_text(4, vc(&FONT_B, 1, 17), &FONT_B, VIEW_N[ui.view], C_HI) + 6;
-        if (drum_mix_page() >= 0)                     /* MIX: 909 / MIX: 808 (whose tracks these are) */
-            x = cv_text(x - 6, vc(&FONT_B, 1, 17), &FONT_B, drum_mix_page() ? ": 808" : ": 909",
+        if (drum_mix_page() >= 0)                     /* MIX: DRUMS / MIX: 808 (whose tracks these are) */
+            x = cv_text(x - 6, vc(&FONT_B, 1, 17), &FONT_B, drum_mix_page() ? ": 808" : ": DRUMS",
                         PART_COL[drum_mix_page()]) + 6;
     }
-    {   /* the pattern of the part on screen (else the 909's), its cue; in SONG mode the bar */
-        int part = part_view() ? ui.part : PART_909, cue = seq_cue_of(&seq, part);
+    {   /* the pattern of the part on screen (else the DRUMS's), its cue; in SONG mode the bar */
+        int part = part_view() ? ui.part : PART_DRUMS, cue = seq_cue_of(&seq, part);
         if (seq.song_on) {
             b[0] = 'S';
             put_i(b + 1, (seq.playing ? seq.song_pos : ui.song_sel) + 1);
@@ -3008,7 +3035,7 @@ static int step_of(int col) { return ui.spage * 16 + col; }
 static int32_t col_x(int c) { return GX + c * 13 + (c >> 2); }   /* a pixel between beats */
 
 #define DROW 11                                    /* drum rows: 12 of them over both bands, a gap under */
-/* DWNLO: one colour per track row, by position (909 and 808 share the same 11 slots, just
+/* DWNLO: one colour per track row, by position (DRUMS and 808 share the same 11 slots, just
  * different voices in them) - every "on" step is filled solid in its row's colour, every "off"
  * step stays the theme's neutral C_LINE, so a dense pattern still reads at a glance. This is a
  * fixed palette, not the five-colour THEME (palette_set): the rest of the UI still follows the
@@ -3025,11 +3052,11 @@ static void draw_drum(int band)
     const dpart_t *d = &cur_pat()->drum[k];
     int ph = seq.playing ? eng_step[TRK_DRUM + k] : -1;
     uint16_t col = part_col();
-    uint32_t lmarks = lock_marks(k == PART_909 ? T_909 : T_808, ui.sel[k], ui.spage * 16) |
+    uint32_t lmarks = lock_marks(k == PART_DRUMS ? T_DRUMS : T_808, ui.sel[k], ui.spage * 16) |
                       lock_marks(T_PROB, k << 4 | ui.sel[k], ui.spage * 16);
     for (v = 0; v <= NDRUM; v++) {
         int y = v * DROW + 1 - band * BAND_H, sel = v < NDRUM && v == ui.sel[k];
-        const char *nm = v < NDRUM ? engine_voice_name(k == PART_909 ? T_909 : T_808, v) : "AC";
+        const char *nm = v < NDRUM ? engine_voice_name(k == PART_DRUMS ? T_DRUMS : T_808, v) : "AC";
         const uint32_t *bits = v < NDRUM ? d->hit[v] : d->accent;
         int muted = v < NDRUM && ((seq.mute | seq.vmute) & (1u << (k * NDRUM + v)));
         if (y < -DROW || y >= BAND_H)
@@ -3223,7 +3250,7 @@ static void draw_home(int band)
 {
     int p, c;
     if (band == 0) {                                   /* the 16 patterns; in each, a bar per part playing it */
-        int cue = seq_cue_of(&seq, PART_909), c0 = ui.pbank * 16;
+        int cue = seq_cue_of(&seq, PART_DRUMS), c0 = ui.pbank * 16;
         for (c = c0; c < c0 + 16; c++) {
             int x = 4 + (c - c0) * 14 + (c - c0 >= 8 ? 4 : 0);
             int in_chain = seq.chain_a != seq.chain_b &&
@@ -3236,7 +3263,7 @@ static void draw_home(int band)
                     rbox(x + 2, 5 + p * 3, 8, 2, 1, seq.ppat[p] == c ? (used ? PART_COL[p] : dim(PART_COL[p], 4))
                                                                      : dim(PART_COL[p], 7));
             }
-            if (c == cue && c != seq.ppat[PART_909] && (ui.frame & 16u))
+            if (c == cue && c != seq.ppat[PART_DRUMS] && (ui.frame & 16u))
                 frame(x - 1, 2, 14, 20, C_WHITE);
             if (in_chain)
                 cv_rect(x, 30, 12, 2, C_AMB);
@@ -3355,7 +3382,7 @@ static void draw_fx(int band)
 /* MIX, a drum machine's page: its eleven tracks' levels (and pans), the selected one lit */
 static void draw_drum_mix(int band, int k)
 {
-    int t = k ? T_808 : T_909, v, o = band * BAND_H;
+    int t = k ? T_808 : T_DRUMS, v, o = band * BAND_H;
     uint16_t col = PART_COL[k];
     for (v = 0; v < NDRUM; v++) {
         int x = 4 + v * 21, sel = v == ui.sel[k];
@@ -3448,7 +3475,7 @@ static char *put_pct10(char *q, int v)                /* 123 -> "12.3%" */
 }
 static void draw_perf(int band)
 {
-    static const char *const SN[ENG_PROF_N] = {"909", "808", "303", "808B", "BLIP", "FX", "MASTER", "SEQ"};
+    static const char *const SN[ENG_PROF_N] = {"DRUMS", "DMG", "SID", "ADLIB", "MOD", "FX", "MASTER", "SEQ"};
     char t[40], *q;
     int k;
     if (band == 0) {
@@ -3593,11 +3620,11 @@ static const char *readout_name(pref_t *rp)
     r = *rp = pg.r[cur_page()][ui.touched];
     nm = caps_of(pref_name(r));
     if (track_page()) {
-        put_s(put_s(put_s(t, engine_voice_name(ui.part == PART_909 ? T_909 : T_808, ui.sel[ui.part])), "  "), nm);
+        put_s(put_s(put_s(t, engine_voice_name(ui.part == PART_DRUMS ? T_DRUMS : T_808, ui.sel[ui.part])), "  "), nm);
         nm = t;
     } else if (in_pattern(r)) {                          /* (it changes with the pattern) */
         int pp = r.kind == R_DLEN || r.kind == R_DRATE ? r.a : r.kind >= R_BLEN && r.kind <= R_BTRANS ? NKIT + r.a
-                 : r.kind == R_SWING ? PART_909 : part_view() ? ui.part : PART_909;
+                 : r.kind == R_SWING ? PART_DRUMS : part_view() ? ui.part : PART_DRUMS;
         put_s(put_s(put_i(put_s(t, "P"), seq.ppat[pp] + 1), "  "), nm);
         nm = t;
     }
@@ -3924,18 +3951,18 @@ static int strcmp_s(const char *a, const char *b)
     return *a != *b;
 }
 
-/* the knob row's tag: whose knobs these are (BD, 909 KIT, P3 PATTERN, 909 MIX: BD, 303A STEP 5) */
+/* the knob row's tag: whose knobs these are (BD, DRUMS KIT, P3 PATTERN, DRUMS MIX: BD, 303A STEP 5) */
 static void knob_tag(char *t)
 {
     int g = pg.group[cur_page()], dm = drum_mix_page();
     const char *ti = pg.title[cur_page()];
     if (lock_step() >= 0)
-        put_i(put_s(put_s(t, is_drum() ? engine_voice_name(ui.part == PART_909 ? T_909 : T_808, ui.sel[ui.part])
+        put_i(put_s(put_s(t, is_drum() ? engine_voice_name(ui.part == PART_DRUMS ? T_DRUMS : T_808, ui.sel[ui.part])
                                         : PART_N[ui.part]), " P-LOCK STEP "), lock_step() + 1);
     else if (ui.view == V_SEQ && is_303() && ui.held_step >= 0)
         put_i(put_s(put_s(t, PART_N[ui.part]), " STEP "), ui.held_step + 1);
     else if (dm >= 0)
-        put_s(put_s(put_s(t, ti), ": "), engine_voice_name(dm ? T_808 : T_909, ui.sel[dm]));
+        put_s(put_s(put_s(t, ti), ": "), engine_voice_name(dm ? T_808 : T_DRUMS, ui.sel[dm]));
     else if (ui.view == V_MIX && cur_page() == 0)
         put_s(put_s(t, "PARTS: "), PART_N[ui.mixsel]);
     else if (g == GR_PAT)
@@ -4010,7 +4037,7 @@ static void draw_knobs(void)
         const x0x_param_t *d = pref_desc(r);
         char num[16], unit[8];
         int cx = i * 60 + 30, val, touched = ui.touched == i;
-        uint16_t col = drum_mix_page() >= 0 ? PART_COL[drum_mix_page()] : part_col();   /* MIX: 909 in the 909's */
+        uint16_t col = drum_mix_page() >= 0 ? PART_COL[drum_mix_page()] : part_col();   /* MIX: DRUMS in the DRUMS's */
         /* DWNLO: the 808's own EDIT page gets its real orange knob line; everything else keeps white */
         uint16_t handle = (drum_mix_page() < 0 && ui.part == PART_808) ? RGB(255, 140, 40) : C_WHITE;
         if (i)
@@ -4081,14 +4108,14 @@ static void leds(void)
         if (ui.view == V_HOME || ui.view == V_SONG) {
             const song_t *sg = song();
             int bar = ui.view == V_SONG && ui.song_sel < sg->len;
-            int pp = (bar ? sg->bar[ui.song_sel].pat[PART_909] : seq.ppat[PART_909]) - ui.pbank * 16;
-            int cu = seq_cue_of(&seq, PART_909) - ui.pbank * 16;
+            int pp = (bar ? sg->bar[ui.song_sel].pat[PART_DRUMS] : seq.ppat[PART_DRUMS]) - ui.pbank * 16;
+            int cu = seq_cue_of(&seq, PART_DRUMS) - ui.pbank * 16;
             for (i = 0; i < 16; i++)                  /* patterns with notes */
                 if (pattern_used(&proj.pat[ui.pbank * 16 + i]))
                     d |= 1u << WHITE_KEY[i];
             if (pp >= 0 && pp < 16 && (ui.view == V_HOME || bar))
                 k |= 1u << WHITE_KEY[pp];
-            if (ui.view == V_HOME && seq_cue_of(&seq, PART_909) >= 0 && blink && cu >= 0 && cu < 16)
+            if (ui.view == V_HOME && seq_cue_of(&seq, PART_DRUMS) >= 0 && blink && cu >= 0 && cu < 16)
                 k |= 1u << WHITE_KEY[cu];
             for (i = 0; i < NPARTS; i++) {            /* the parts: playing bright, muted dim */
                 int muted = ui.view == V_HOME ? part_muted((int)i) : bar ? (int)(sg->bar[ui.song_sel].mute >> i & 1u) : 1;
@@ -4237,7 +4264,7 @@ static void sp_screen(void)
         knob_tag(t);
         while (k < sp_n && t[k] == sp_buf[k])
             k++;
-        if (k < sp_n || (t[k] && t[k] != ' ')) {     /* "909 KIT" after "909": not "909. 909 KIT" */
+        if (k < sp_n || (t[k] && t[k] != ' ')) {     /* "DRUMS KIT" after "DRUMS": not "DRUMS. DRUMS KIT" */
             sp_cat(". ");
             sp_cat(t);
         } else {
@@ -4435,7 +4462,7 @@ static void speak(void)
         put_s(sp.knob, sp_buf);
         sp.list_sel = ui.list_sel;
         sp.playing = (int8_t)seq.playing;
-        sp.pat = (int8_t)seq.ppat[part_view() ? ui.part : PART_909];
+        sp.pat = (int8_t)seq.ppat[part_view() ? ui.part : PART_DRUMS];
         sp_front(1);
         ann_say(sp_buf, 0, ANN_NOW);
         return;
@@ -4445,7 +4472,7 @@ static void speak(void)
         ann_say(seq.playing ? "PLAY" : "STOP", 0, ANN_NOW);
     }
     {
-        int pat = seq.ppat[part_view() ? ui.part : PART_909];
+        int pat = seq.ppat[part_view() ? ui.part : PART_DRUMS];
         if (pat != sp.pat) {
             char t[8];
             sp.pat = (int8_t)pat;
@@ -4582,7 +4609,7 @@ void ui_init(void)
     corners_init();
     ui.view = V_PART;
     ui.prev_view = V_PART;
-    ui.part = PART_909;
+    ui.part = PART_DRUMS;
     ui.follow = 1;
     ui.held_step = -1;
     ui.brk_held = -1;
@@ -4661,17 +4688,21 @@ static void follow_spage(void)
 void ui_frame(void)
 {
     uint32_t i;
-    /* DWNLO: the splash is a visual curtain only - app state runs live underneath from boot,
+    /* CHiP-FM1: the splash is a visual curtain only - app state runs live underneath from boot,
      * exactly as it always did (every existing test's timing assumes this). Only the three
      * LCD draw calls are held back, so the splash pixels aren't overwritten; everything else
-     * (input, undo, autosave, key LEDs, the screen reader) ticks normally throughout. */
-    int holding = dwnlo_splash_hold_until &&
-                  (int32_t)(plat_ms() - dwnlo_splash_hold_until) < 0;
-    if (dwnlo_splash_hold_until && !holding) {      /* the hold just elapsed: reveal the real UI */
-        dwnlo_splash_hold_until = 0;
+     * (input, undo, autosave, key LEDs, the screen reader) ticks normally throughout. Input is
+     * polled before the hold is checked, so any key or button press ends it immediately - the
+     * boot demo is skippable, the way a real boot screen should be, not just a timed curtain. */
+    int was_holding = boot_splash_hold_until != 0;
+    int holding = was_holding && (int32_t)(plat_ms() - boot_splash_hold_until) < 0;
+    input();
+    if (holding && (ui.btn || ui.keys))
+        holding = 0;
+    if (was_holding && !holding) {                  /* the hold elapsed, or was just skipped: reveal */
+        boot_splash_hold_until = 0;
         lcd_fill(0, 0, 240, 240, C_BLACK);
     }
-    input();
     undo_tick();
     autosave();
     perf_test_tick();
@@ -4688,6 +4719,8 @@ void ui_frame(void)
         draw_header();
         draw_main();
         draw_knobs();
+    } else {
+        boot_splash_tick();
     }
     leds();
     speak();

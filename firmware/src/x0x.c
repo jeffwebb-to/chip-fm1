@@ -15,13 +15,14 @@
 #include "fm1_lcd_hw.h"
 #include "fm1_cpu1.h"
 #include "fm1_flash.h"
+#include "fm1_flash_ok.h"   /* the flash parts the storage may use (FM1B_FLASH_JEDEC_OK) */
 #include "fm1_xip.h"
 #include "fm1_perf.h"
 
 #include "libc.c"
 #include "lcd.c"
 #include "gfx.c"
-#include "dwnlo_splash.c"
+#include "boot_splash.c"
 
 static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIMER5 ISR) */
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
@@ -49,7 +50,7 @@ static inline int32_t clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ?
 #include "midi_uart.c"
 #endif
 
-static uint8_t flash_ok;          /* JEDEC id matched at boot */
+static uint8_t flash_ok;          /* a known flash part at boot (fm1_flash_ok.h) */
 static void audio_silence(void);
 static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off windows: audio keeps up */
 {
@@ -126,7 +127,7 @@ static void ota_commit(const uint8_t *parm)
 
 #include "app/slots.c"
 #include "app/x0x.h"
-#define ANN_NAME "DWNLO " X0X_VERSION
+#define ANN_NAME "CHiP-FM1 " X0X_VERSION
 #include "ann_words.h"            /* the link to X0X's words file (tools/gen_words.py, from firmware/words.tsv) */
 #include "announce.c"             /* the screen as text for a screen reader (web/reader) */
 static int ann_wire_send(const uint8_t *p, uint32_t n)   /* never waits: no room (nobody reading), not sent */

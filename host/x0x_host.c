@@ -76,7 +76,7 @@ static void lcd_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint1
                 fb[(y + j) * 240u + x + i] = px[j * w + i];
 }
 #include "../firmware/src/gfx.c"
-#include "../firmware/src/dwnlo_splash.c"
+#include "../firmware/src/boot_splash.c"
 
 /* ---------------------------------------------------------- platform --- */
 #include "../firmware/src/app/plat.h"
@@ -476,11 +476,11 @@ static void boot(void)
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
     seq.accent_q7 = proj.set.accent_q7;
     project_apply_io();                             /* clock and notes out, the MIDI channels, the output */
-    dwnlo_splash();                                 /* sets dwnlo_splash_hold_until on host/web */
+    boot_splash();                                 /* sets boot_splash_hold_until on host/web */
     ui_init();                                       /* state is live from here regardless of the
                                                       * splash - every existing test's timing
                                                       * assumes this; see ui_frame()'s comment */
-    if (!dwnlo_splash_hold_until)                   /* no hold pending: nothing to uncover later */
+    if (!boot_splash_hold_until)                   /* no hold pending: nothing to uncover later */
         lcd_fill(0, 0, 240, 240, C_BLACK);
 }
 
@@ -788,9 +788,9 @@ static int expect(const char *what, const char *val)
     else if (!strcmp(what, "dirty"))
         got = ui_dirty();
     else if (!strcmp(what, "pattern"))
-        got = seq.ppat[PART_909] + 1;
+        got = seq.ppat[PART_DRUMS] + 1;
     else if (!strcmp(what, "cue"))
-        got = seq_cue_of(&seq, PART_909) + 1;
+        got = seq_cue_of(&seq, PART_DRUMS) + 1;
     else if (!strncmp(what, "ppat", 4))            /* ppatP: part P's pattern, 1-based */
         got = seq.ppat[atoi(what + 4) % NPARTS] + 1;
     else if (!strcmp(what, "perftest"))            /* -1 idle, 0..2 running, 3 done */
@@ -863,7 +863,7 @@ static int expect(const char *what, const char *val)
     else if (!strcmp(what, "follow"))               /* DWNLO: 1 if follow_spage() is on */
         got = ui.follow;
     else if (!strcmp(what, "splash"))               /* 1: DWNLO's boot splash is still holding */
-        got = dwnlo_splash_hold_until != 0;
+        got = boot_splash_hold_until != 0;
     else if (!strcmp(what, "tempo"))
         got = (int)(seq.bpm + 0.5f);
     else if (!strcmp(what, "clocks_out"))
@@ -1087,7 +1087,7 @@ int main(int argc, char **argv)
                                                         * a scenario can screenshot it (boot() itself
                                                         * clears it to black right after, same as the
                                                         * device's fm1_main does once its delay ends) */
-            dwnlo_splash();
+            boot_splash();
         } else if (!strcmp(cmd, "leds")) {
             int i;
             printf("  leds: buttons");

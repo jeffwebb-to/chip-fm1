@@ -12,7 +12,7 @@ wait 1200
 shot s02_panned.png
 expect sound5.0.3 24
 expect sound5.2.3 94
-# a drum voice's PAN: the 909's kick, knob 2 of MIX's 909 MIX page (the black keys pick the track)
+# a drum voice's PAN: DRUMS' kick, knob 2 of MIX's DRUMS MIX page (the black keys pick the track)
 tap LFO
 expect part 0
 turn SELECT -9
@@ -21,7 +21,7 @@ tapkey b0
 turn K2 -24
 wait 1200
 shot s03_bd_pan.png
-expect sound0.0.10 40
+expect sound0.0.9 40
 # on MIX, ALGORITHM picks the matching page: the 808's tracks, then the levels for a 303
 turn ALGO 1
 expect part 1

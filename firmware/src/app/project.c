@@ -14,7 +14,6 @@
  * patterns of 32 steps in OBJ_PAT0/1, the song and 32-step lanes in OBJ_SONG/OBJ_MOTION) is
  * converted as it loads: its steps land on steps 1-32, its patterns on 1-16. */
 #include "x0x.h"
-#include "../dsp/drum909.h"            /* DR_SD (the sound's revisions) */
 #include "../dsp/master.h"             /* MST_* (the sound's revisions) */
 #include "lz.c"
 
@@ -376,22 +375,6 @@ static int load_arrange1(void)
 
 /* ---- load, save ----------------------------------------------------------------------------- */
 
-/* the 909 SD gained DECAY at pot 3: what was 3.. (LEVEL, DRIVE, DIST, REV, DLY, PAN) moves up one,
- * the knobs' motion with it, and DECAY takes its default (9W9's 340 ms) */
-static void sound_rev1(void)
-{
-    uint8_t *sd = proj.sound.v[T_909][DR_SD];
-    int i, n = engine_nparams(T_909, DR_SD);
-    for (i = n - 1; i > 3; i--)
-        sd[i] = sd[i - 1];
-    sd[3] = engine_param(T_909, DR_SD, 3)->def;
-    for (i = 0; i < NLANE; i++) {
-        lane_t *l = &proj.arr.lane[i];
-        if (l->used && l->t == T_909 && l->v == DR_SD && l->i >= 3)
-            l->i++;
-    }
-}
-
 /* the master's one-knob COMP and FILTER and the delay's TAPE arrived: each set to its nearest to what
  * the details say (the details themselves stay, and are applied after: the sound is as it was) */
 static void sound_rev2(void)
@@ -451,8 +434,7 @@ int project_load(void)
     sound_ok = load_obj(OBJ_SOUND, &proj.sound, sizeof proj.sound) == 0;
     if (!sound_ok)
         bad = 1;
-    if (sound_ok && proj.set.snd_rev < 3)             /* before the 909 BD's sends: its pan moves up two */
-        sound_bd_sends(T_909, 8);                     /* (first: the pans' own fixes below see the new place) */
+    /* CHiP-FM1: snd_rev 3's DRUMS BD-sends fixup is gone with the 909 -- nothing to migrate in its place */
     if (sound_ok && proj.set.snd_rev < 4)             /* the 808 BD's, the same */
         sound_bd_sends(T_808, 7);
     if (proj.set.stereo < 1)                          /* saved mono: no pans there (zeros = hard left) */
@@ -492,8 +474,7 @@ int project_load(void)
     }
     if (proj.arr.song.len > NSONG)
         proj.arr.song.len = NSONG;
-    if (sound_ok && proj.set.snd_rev < 1)             /* saved before the 909 SD's DECAY: its pots move up one */
-        sound_rev1();
+    /* CHiP-FM1: snd_rev 1's 909 SD-decay fixup is gone with the 909 -- nothing to migrate in its place */
     if (sound_ok && proj.set.snd_rev < 2)             /* before the one-knob COMP, FILTER, TAPE */
         sound_rev2();
     /* DWNLO: snd_rev 5's break-FILTER fixup is gone with the break; nothing to migrate in its place */
@@ -503,7 +484,7 @@ int project_load(void)
 
 void project_apply_io(void)
 {
-    static const uint8_t DEF[5] = {9, 10, 1, 2, 3};   /* 909 10, 808 11, 303s 2 / 3, break 4 */
+    static const uint8_t DEF[5] = {9, 10, 1, 2, 3};   /* drums 10, 808 11, 303s 2 / 3, break 4 */
     int p;
     seq.send_clock = proj.set.clk_out;
     seq.send_notes = proj.set.notes_out;

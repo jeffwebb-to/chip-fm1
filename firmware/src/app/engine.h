@@ -6,7 +6,7 @@
  *
  * Parameters are addressed as (target, voice, index) -> pot value, the same triple
  * the UI pages, the project file and the command queue use:
- *   T_909 / T_808   voice = track 0..10, or DR_KIT / D8_KIT (= 11) for the kit
+ *   T_DRUMS / T_808   voice = track 0..10, or DR_KIT / D8_KIT (= 11) for the kit
  *   T_303           voice = 0 (303 A) / 1 (melodic 808 bass) / 2 (blip) - DWNLO:
  *                   BREAK's old T_BRK target is gone; blip is a third T_303 voice,
  *                   same as the melodic 808 bass is (engine.c, blip.h)
@@ -20,14 +20,14 @@
 #include "../seq/sequencer.h"
 #include "../seq/motion.h"
 
-enum { T_909, T_808, T_303, T_BRK, T_FX, T_MIX, T_MST, NTARGETS };   /* DWNLO: T_BRK is a kept, unused
+enum { T_DRUMS, T_808, T_303, T_BRK, T_FX, T_MIX, T_MST, NTARGETS };   /* DWNLO: T_BRK is a kept, unused
                                                                        * slot - BREAK is gone, but keeping
                                                                        * it preserves every other target's
                                                                        * ordinal (T_PROB = NTARGETS included),
                                                                        * which scenario tests hardcode */
 #define T_PROB NTARGETS                /* a lane's pseudo-target: a step's chance, 5..100 % (not in sound_t);
                                         * voice = part << 4 | drum track (0 on the bass-like parts) */
-enum { PART_909, PART_808, PART_303A, PART_303B, PART_BRK, NPARTS };  /* DWNLO: PART_303B is the melodic
+enum { PART_DRUMS, PART_808, PART_303A, PART_303B, PART_BRK, NPARTS };  /* DWNLO: PART_303B is the melodic
                                                                         * 808, PART_BRK is blip */
 /* T_MIX, per part: level, reverb send, delay send, pan (64 = centre) */
 enum { MX_LEVEL, MX_REV, MX_DLY, MX_PAN, MX_NPARAMS };
@@ -41,7 +41,7 @@ typedef struct {
 
 extern seq_t seq;                      /* the sequencer (its pattern pointer is the project's) */
 /* render stages (the PERF screen): 909, 808, 303 A, melodic 808, blip, FX, MASTER, SEQ */
-enum { PR_909, PR_808, PR_303A, PR_303B, PR_BRK, PR_FX, PR_MST, PR_SEQ, ENG_PROF_N };
+enum { PR_DRUMS, PR_808, PR_303A, PR_303B, PR_BRK, PR_FX, PR_MST, PR_SEQ, ENG_PROF_N };
 extern volatile uint32_t eng_prof[ENG_PROF_N], eng_prof_frames;
 void engine_motion_enable(int on);                          /* off: lanes do not play (the PERF test) */
 void engine_motion_reset(void);                             /* lanes replaced (undo): knobs to their own values */

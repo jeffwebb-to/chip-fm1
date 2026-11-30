@@ -64,7 +64,8 @@ expect tempo 120
 expect hit0.0.4 1
 expect hit0.0.2 0
 # ---- a backup of what X0X 0.10 saved (tests/fixtures/v1_store.bin: format 1), restored over this project: loaded
-# as at power-on (migrate.x0x), its steps on 1-32, the SD's pots moved for DECAY, the lanes widened, the song
+# as at power-on (migrate.x0x), its steps on 1-32, the lanes widened, the song. CHiP-FM1: the 909 SD-DECAY pot
+# migration is gone with the 909 -- voice 1's raw stored pots just land on DRUMS' SNARE as they are.
 storeload tests/fixtures/v1_store.bin
 wait 100
 backup v1.x0b
@@ -79,13 +80,8 @@ expect hit0.0.0 1
 expect hit0.0.31 1
 expect hit0.0.32 0
 expect gate0.0 1
-expect sound0.1.3 41
-expect sound0.1.4 105
-expect laneval0.1.4.5 105
-expect laneval0.1.4.40 255
 expect songlen 2
 expect songbar2.0 16
 reboot
 expect hit0.0.31 1
-expect sound0.1.4 105
 expect songlen 2

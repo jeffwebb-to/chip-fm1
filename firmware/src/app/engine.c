@@ -2,11 +2,11 @@
 /* X0X audio engine; see engine.h. */
 #include "engine.h"
 #include "plat.h"
-#include "../dsp/drum909.h"
-#include "../dsp/drum808.h"
-#include "../dsp/bass303.h"
-#include "../dsp/bass808m.h"
-#include "../dsp/blip.h"
+#include "../dsp/drums.h"
+#include "../dsp/dmg.h"
+#include "../dsp/sid.h"
+#include "../dsp/adlib.h"
+#include "../dsp/mod.h"
 #include "../dsp/fxbus.h"
 #include "../dsp/master.h"
 #include "../dsp/fastmath.h"
@@ -27,11 +27,11 @@ volatile uint8_t eng_hit[NKIT][NDRUM];
 int16_t eng_scope[SCOPE_N];
 volatile uint32_t eng_scope_w;
 
-static drum909_t d909 POOL;
-static drum808_t d808 POOL;
-static bass303_t b303a POOL;           /* DWNLO: was b303[NBASS] - slot 1 is now m808 below (frees ~752 B) */
-static m808_t m808b POOL;              /* DWNLO: the melodic 808 bass in 303B's old slot */
-static blip_t blip POOL;               /* DWNLO: the blip pluck, in BREAK's old slot (frees ~6296 B) */
+static drums_t drums POOL;
+static dmg_t dmg POOL;                 /* CHiP-FM1: the 808's old slot, now a Game Boy-flavoured kit */
+static sid_t sid POOL;                 /* CHiP-FM1: 303 A's old slot, now a SID-flavoured acid voice */
+static adlib_t adlib POOL;             /* CHiP-FM1: the melodic 808 bass's old slot ("303 B"), now 2-op FM */
+static mod_t mod POOL;                 /* CHiP-FM1: blip's old slot (BREAK's, before that), now a tracker pluck */
 static fxbus_t fx POOL;
 static master_t mst;
 #define DLY_LEN 88200
@@ -45,16 +45,17 @@ void engine_motion_enable(int on) { mot_on = (uint8_t)(on != 0); }   /* the ISR 
 static volatile uint8_t mot_release_req;
 void engine_motion_reset(void) { mot_release_req = 1; }   /* lanes changed under it (undo): knobs back */
 
-/* overload guard: past the CPU (a block over 92%, or 85% on average) the two 303s drop their
- * oversampling (~12% of the CPU: a little aliasing on bright notes) and the 808's voices end at
- * -50 dB instead of -90 (~2%); after 3 s back under 65% both return. The platform reports each
- * block's load after rendering it (engine_load, same context as engine_render); the change is
- * made at the start of the next block. Off during the PERF test, which measures the full cost. */
+/* overload guard: past the CPU (a block over 92%, or 85% on average) this used to lighten the
+ * two 303s' oversampling and the 808's tails; CHiP-FM1: dropped drum808.c and bass303.c (DMG,
+ * SID, ADLIB and MOD are synthesis, not oversampled circuit models, and cost far less CPU each),
+ * so there is nothing left to lighten -- the state machine (the GUARD indicator, guardcount, the
+ * PERF-test exemption) stays, since the UI and tests still show/exercise it, but guard_apply()
+ * below is now a no-op. The platform reports each block's load after rendering it (engine_load,
+ * same context as engine_render); the change is made at the start of the next block. */
 #define GUARD_ON_LAST 92u
 #define GUARD_ON_AVG 85u
 #define GUARD_OFF 65u
 #define GUARD_CALM_FRAMES (3u * 44100u)
-extern float drum808_quiet;
 static uint8_t guard_on, guard_applied, guard_enabled = 1;
 static uint32_t guard_avg_q8, guard_calm;
 volatile uint32_t eng_guard_count;
@@ -82,15 +83,13 @@ static void guard_apply(void)
 {
     if (guard_on == guard_applied)
         return;
-    guard_applied = guard_on;
-    bass303_set_lite(&b303a, guard_on);    /* m808 has no oversampling to drop: no lite mode needed */
-    drum808_quiet = guard_on ? 3.2e-3f : 3.2e-5f;
+    guard_applied = guard_on;              /* nothing left to lighten - see the comment above */
 }
 
 /* mixer: per part Level, Rev send, Dly send (a drum machine's add to its voices' own sends) */
 static const x0x_param_t MIX_P[MX_NPARAMS] = {{"LEVEL", 127, 100, 0}, {"REV", 127, 0, 0}, {"DLY", 127, 0, 0},
                                                {"PAN", 127, 64, 0}};
-static const char *const PART_NAMES[NPARTS] = {"909", "808", "303", "808B", "BLIP"};
+static const char *const PART_NAMES[NPARTS] = {"DRUMS", "DMG", "SID", "ADLIB", "MOD"};
 static float mix_level[NPARTS], mix_rev[NPARTS], mix_dly[NPARTS];
 /* pan: a balance law. Centre is full level on both sides (a centred mix is the mono one exactly);
  * turning toward a side fades the other out along a quarter cosine, the near side stays at 1 */
@@ -118,9 +117,9 @@ static void cq_put(uint32_t type, uint32_t a, uint32_t b, uint32_t c)
 int engine_nvoices(int t)
 {
     switch (t) {
-    case T_909: return DR_NUM + 1;
-    case T_808: return D8_NUM + 1;
-    case T_303: return NBASS + 1;         /* voice 0 = bass303 (303 A), 1 = m808, 2 = blip (DWNLO:
+    case T_DRUMS: return DK_NUM + 1;
+    case T_808: return GK_NUM + 1;
+    case T_303: return NBASS + 1;         /* voice 0 = SID (303 A), 1 = ADLIB, 2 = MOD (DWNLO:
                                             * its pattern lives in spart_t, not bass[], but its knobs
                                             * are still T_303 voice 2 - one more than NBASS's 2 slots */
     case T_MIX: return NPARTS;
@@ -131,9 +130,9 @@ int engine_nvoices(int t)
 int engine_nparams(int t, int v)
 {
     switch (t) {
-    case T_909: return drum909_nparams(v);
-    case T_808: return drum808_nparams(v);
-    case T_303: return v == 0 ? bass303_nparams() : v == 1 ? m808_nparams() : blip_nparams();
+    case T_DRUMS: return drums_nparams(v);
+    case T_808: return dmg_nparams(v);
+    case T_303: return v == 0 ? sid_nparams() : v == 1 ? adlib_nparams() : mod_nparams();
     case T_FX: return fxbus_nparams();
     case T_MIX: return MX_NPARAMS;                       /* every part: Level, Rev send, Dly send */
     case T_MST: return master_nparams();
@@ -144,9 +143,9 @@ int engine_nparams(int t, int v)
 const x0x_param_t *engine_param(int t, int v, int i)
 {
     switch (t) {
-    case T_909: return drum909_param(v, i);
-    case T_808: return drum808_param(v, i);
-    case T_303: return v == 0 ? bass303_param(i) : v == 1 ? m808_param(i) : blip_param(i);
+    case T_DRUMS: return drums_param(v, i);
+    case T_808: return dmg_param(v, i);
+    case T_303: return v == 0 ? sid_param(i) : v == 1 ? adlib_param(i) : mod_param(i);
     case T_FX: return fxbus_param(i);
     case T_MIX: return (i >= 0 && i < MX_NPARAMS) ? &MIX_P[i] : 0;
     case T_MST: return master_param(i);
@@ -154,15 +153,19 @@ const x0x_param_t *engine_param(int t, int v, int i)
     }
 }
 
-static const char *const N909[DR_NUM + 1] = {"BD", "SD", "LT", "MT", "HT", "RS", "CP", "CH", "OH", "CR", "RD", "KIT"};
-static const char *const N808[D8_NUM + 1] = {"BD", "SD", "LT", "MT", "HT", "RS", "CP", "CB", "CY", "OH", "CH", "KIT"};
+static const char *const NDRUMS[DK_NUM + 1] = {
+    "KICK", "SNARE", "CLHAT", "OPHAT", "TOMLO", "TOMHI", "RIM", "CLAP", "METAL", "LASER", "GLITCH", "KIT"
+};
+static const char *const NDMG[GK_NUM + 1] = {
+    "KICK", "SNARE", "CLHAT", "OPHAT", "TOMLO", "TOMHI", "RIM", "CLAP", "BLEEP", "ZAP", "ARPCHIRP", "KIT"
+};
 
 const char *engine_voice_name(int t, int v)
 {
     switch (t) {
-    case T_909: return (v >= 0 && v <= DR_NUM) ? N909[v] : "";
-    case T_808: return (v >= 0 && v <= D8_NUM) ? N808[v] : "";
-    case T_303: return v == 0 ? "303" : v == 1 ? "808B" : "BLIP";
+    case T_DRUMS: return (v >= 0 && v <= DK_NUM) ? NDRUMS[v] : "";
+    case T_808: return (v >= 0 && v <= GK_NUM) ? NDMG[v] : "";
+    case T_303: return v == 0 ? "SID" : v == 1 ? "ADLIB" : "MOD";
     case T_MIX: return (v >= 0 && v < NPARTS) ? PART_NAMES[v] : "";
     case T_FX: return "FX";
     case T_MST: return "MASTER";
@@ -173,12 +176,12 @@ const char *engine_voice_name(int t, int v)
 static void apply_param(int t, int v, int i, int val)    /* ISR */
 {
     switch (t) {
-    case T_909: drum909_set(&d909, v, i, val); break;
-    case T_808: drum808_set(&d808, v, i, val); break;
+    case T_DRUMS: drums_set(&drums, v, i, val); break;
+    case T_808: dmg_set(&dmg, v, i, val); break;
     case T_303:
-        if (v == 0) bass303_set(&b303a, i, val);
-        else if (v == 1) m808_set(&m808b, i, val);
-        else blip_set(&blip, i, val);
+        if (v == 0) sid_set(&sid, i, val);
+        else if (v == 1) adlib_set(&adlib, i, val);
+        else mod_set(&mod, i, val);
         break;
     case T_FX: fxbus_set(&fx, i, val); break;
     case T_MIX:
@@ -249,37 +252,37 @@ void engine_sound_defaults(sound_t *s)
                 s->v[t][v][i] = p ? p->def : 0;
             }
     /* the factory mix: big beat (Chemical Brothers, Fatboy Slim), balanced by tools/mix_report.py
-     * against a funk break, a 909 kick under it and a 303 line. The break leads, the kick sits
+     * against a funk break, a kick under it and a 303 line. The break leads, the kick sits
      * under it, the 303 screams through its RAT; the master squeezes and pumps. Each engine's
-     * own voicing (its pot defaults) is left as its original; only these are X0X's. */
-    s->v[T_MIX][PART_909][MX_LEVEL] = 75;            /* 9W9's kit is hot (it drives its own glue): -5 dB */
-    s->v[T_909][DR_BD][3] = 61;                      /* its kick under the break, its clap and hats over */
-    s->v[T_909][DR_BD][2] = 80;                      /* the kick: a little shorter, and driven. Its Attack */
-    s->v[T_909][DR_BD][6] = 30;                      /* stays 9W9's 13: at 50 its tick was 12 dB louder, a click on every kick */
-    s->v[T_909][DR_OH][1] = 60;
+     * own voicing (its pot defaults) is left as its original; only these are X0X's / CHiP-FM1's. */
+    s->v[T_MIX][PART_DRUMS][MX_LEVEL] = 75;            /* the kit is hot (it drives its own glue): -5 dB */
+    s->v[T_DRUMS][DK_KICK][4] = 61;                    /* its kick under the break, its clap and hats over */
+    s->v[T_DRUMS][DK_KICK][1] = 80;                    /* the kick: a little shorter, and driven */
+    s->v[T_DRUMS][DK_KICK][5] = 30;                    /* Drive: a click on every kick, not a slam */
+    s->v[T_DRUMS][DK_OPHAT][2] = 60;
     s->v[T_MIX][PART_808][MX_LEVEL] = 112;
-    s->v[T_808][D8_KIT][0] = 127;                    /* kit level */
-    s->v[T_MIX][PART_BRK][MX_LEVEL] = 120;           /* DWNLO: PART_BRK is blip now */
+    /* CHiP-FM1: DMG's old D8_KIT "kit level" pot is gone with the 808 - DMG's own KIT voice
+     * (Accent/Veloc/PwmRate/PwmDepth) has no such slot; its own x0x_param_t defaults stand */
+    s->v[T_MIX][PART_BRK][MX_LEVEL] = 120;           /* DWNLO: PART_BRK is MOD now (was blip) */
     s->v[T_MIX][PART_BRK][MX_REV] = 25;
-    {                                                  /* acid: low cutoff, high resonance, a long sweep, RAT.
-                                                          * v=1 (DWNLO: m808, was 303 B) keeps its own x0x_param_t
-                                                          * defaults from the generic loop above - these indices
-                                                          * are BASS303_*, meaningless for m808's param layout. */
-        s->v[T_303][0][BASS303_CUTOFF] = 48;
-        s->v[T_303][0][BASS303_RESO] = 100;
-        s->v[T_303][0][BASS303_ENVMOD] = 85;
-        s->v[T_303][0][BASS303_ACCENT] = 100;
-        s->v[T_303][0][BASS303_VOLUME] = 127;
-        s->v[T_303][0][BASS303_DRIVE] = 45;
-        s->v[T_303][0][BASS303_DRVTYPE] = 2;
-        s->v[T_MIX][PART_303A][MX_LEVEL] = 74;        /* the RAT makes it dense: -5 dB (square law) */
+    {                                                  /* acid: low cutoff, high resonance, a long sweep, driven.
+                                                          * v=1 (DWNLO/CHiP-FM1: ADLIB, was m808/303 B) keeps its
+                                                          * own x0x_param_t defaults from the generic loop above -
+                                                          * these indices are SID_*, meaningless for ADLIB's layout. */
+        s->v[T_303][0][SID_CUTOFF] = 48;
+        s->v[T_303][0][SID_RESO] = 100;
+        s->v[T_303][0][SID_ENVMOD] = 85;
+        s->v[T_303][0][SID_ACCENT] = 100;
+        s->v[T_303][0][SID_VOLUME] = 127;
+        s->v[T_303][0][SID_DRIVE] = 45;
+        s->v[T_303][0][SID_DRVTYPE] = 2;
+        s->v[T_MIX][PART_303A][MX_LEVEL] = 74;        /* driven dense: -5 dB (square law) */
         s->v[T_MIX][PART_303A][MX_DLY] = 80;
         s->v[T_MIX][PART_303A][MX_REV] = 12;
     }
-    s->v[T_909][DR_CP][5] = 50;                      /* the clap in the room (90 drowned it) */
-    s->v[T_909][DR_LT][1] = 92;                      /* the toms: shorter than 9W9's (its low tom rang */
-    s->v[T_909][DR_MT][1] = 88;                      /* on for 1.7 s, which reads as reverb) */
-    s->v[T_909][DR_HT][1] = 90;
+    s->v[T_DRUMS][DK_CLAP][6] = 50;                    /* the clap in the room (90 drowned it) */
+    s->v[T_DRUMS][DK_TOMLO][1] = 92;                   /* the toms: a touch shorter than their own default */
+    s->v[T_DRUMS][DK_TOMHI][1] = 90;
     s->v[T_FX][0][FX_DL_TYPE] = 1;                   /* tape delay, dotted eighths */
     s->v[T_MST][0][MST_RATIO] = 4;                   /* 4:1 */
     s->v[T_MST][0][MST_THRESH] = 64;                 /* -24 dB */
@@ -294,7 +297,7 @@ void engine_sound_defaults(sound_t *s)
 void engine_sound_centre_drum_pans(sound_t *s)
 {
     int t, v;
-    for (t = T_909; t <= T_808; t++)
+    for (t = T_DRUMS; t <= T_808; t++)
         for (v = 0; v < NDRUM && v < NVOICES_MAX; v++) {
             int i = engine_nparams(t, v) - 1;           /* PAN is every voice's last pot */
             const x0x_param_t *p = engine_param(t, v, i);
@@ -361,24 +364,24 @@ static void s_drum(void *x, int kit, int v, float vel)
     if ((unsigned)kit < NKIT && (unsigned)v < NDRUM)   /* MIX's drum pages: the track's meter jumps */
         eng_hit[kit][v] = (uint8_t)(vel >= 1.0f ? 255 : (int)(vel * 255.0f));
     if (kit == 0)
-        drum909_trigger(&d909, v, vel);
-    else                                 /* the 808's unaccented hit sits at D8_VEL_NORMAL, not at our 909 level */
-        drum808_trigger(&d808, v, vel >= 0.999f ? 1.0f : vel * (D8_VEL_NORMAL / (88.0f / 127.0f)));
+        drums_trigger(&drums, v, vel);
+    else
+        dmg_trigger(&dmg, v, vel);
 }
 static void bass_note_on(int p, int note, int acc, int sl)
 {
     switch (p) {
-    case 0: bass303_note_on(&b303a, note, acc, sl); break;
-    case 1: m808_note_on(&m808b, note, acc, sl); break;
-    default: blip_note_on(&blip, note, acc, sl); break;
+    case 0: sid_note_on(&sid, note, acc, sl); break;
+    case 1: adlib_note_on(&adlib, note, acc, sl); break;
+    default: mod_note_on(&mod, note, acc, sl); break;
     }
 }
 static void bass_note_off(int p)
 {
     switch (p) {
-    case 0: bass303_note_off(&b303a); break;
-    case 1: m808_note_off(&m808b); break;
-    default: blip_note_off(&blip); break;
+    case 0: sid_note_off(&sid); break;
+    case 1: adlib_note_off(&adlib); break;
+    default: mod_note_off(&mod); break;
     }
 }
 static void s_bon(void *x, int p, int note, int acc, int sl)
@@ -425,12 +428,12 @@ static void mot_apply(void *x, int t, int v, int i, int val)
 int engine_motion_part(int t, int v)
 {
     switch (t) {
-    case T_909: return PART_909;
+    case T_DRUMS: return PART_DRUMS;
     case T_808: return PART_808;
     case T_303: return PART_303A + (v < NBASS ? v : 0);   /* 3 bass-like voices, DWNLO */
-    case T_MIX: return v < NPARTS ? v : PART_909;
-    case T_PROB: return (v >> 4) < NPARTS ? v >> 4 : PART_909;
-    default: return PART_909;                     /* FX, master: the bar */
+    case T_MIX: return v < NPARTS ? v : PART_DRUMS;
+    case T_PROB: return (v >> 4) < NPARTS ? v >> 4 : PART_DRUMS;
+    default: return PART_DRUMS;                     /* FX, master: the bar */
     }
 }
 int engine_motion_value(int k) { return motion_value(&mot, k); }
@@ -588,19 +591,20 @@ __attribute__((noinline)) static void scale_glide(float *buf, glide_t *g, uint32
 /* the second core's job (or the first's, after its own part, with one core): the 808 into t0..tr;
  * arg bit 8: not timed (the cycle counter is the first core's). Nothing here is mixed: the first
  * core does that afterwards, in one core's order. DWNLO: the break used to render here too (into
- * kbuf); blip, which replaced it, is cheap enough to render on the first core alongside
- * bass303/m808 instead (see render_sub's NBASS loop) - kbuf is now that loop's third scratch buffer. */
+ * kbuf); blip, which replaced it, was cheap enough to render on the first core alongside
+ * bass303/m808 instead (see render_sub's NBASS loop); CHiP-FM1: MOD (blip's replacement) keeps
+ * that arrangement - kbuf is now that loop's third scratch buffer. */
 static uint8_t d808_was_active;
 static void core2_job(uint32_t arg)
 {
     uint32_t n = arg & 0xFFu ? arg & 0xFFu : 256u, i, timed = !(arg & 0x100u), pt = timed ? plat_cycles() : 0;
-    d808_was_active = (uint8_t)drum808_active(&d808);
+    d808_was_active = (uint8_t)dmg_active(&dmg);
     if (d808_was_active) {                                /* silent, it does nothing (and is not mixed) */
         for (i = 0; i < n; i++)
             t0[i] = t1[i] = t2[i] = tr[i] = 0.0f;
-        drum808_render_st(&d808, t0, tr, t1, t2, (int)n);
+        dmg_render_st(&dmg, t0, tr, t1, t2, (int)n);
     } else
-        drum808_pan_settle(&d808);
+        dmg_pan_settle(&dmg);
     if (timed)
         PROF_ADD(PR_808, pt);
 }
@@ -613,51 +617,51 @@ __attribute__((noinline)) static void kit_sends(int b, const float *m, uint32_t 
     meter(b, m, mix_level[b], n);
 }
 
-/* one stretch: the 909 (into the mix, in place) and the 303s here while the second core renders the
- * 808 and the break; then those are mixed in, in the order one core always used (909, 808, 303 A,
+/* one stretch: DRUMS (into the mix, in place) and the 303s here while the second core renders the
+ * 808 and the break; then those are mixed in, in the order one core always used (drums, 808, 303 A,
  * 303 B, break): the same sums either way */
 static void render_sub(float *out_l, float *out_r, uint32_t n)
 {
     float *bb[NBASS] = {out_l, out_r};
-    int idle[NBASS], blip_idle, b;
+    int idle[NBASS], mod_idle, b;
     uint32_t arg = n & 0xFFu, i, pt;
     int on2 = plat_cpu2_run(core2_job, arg | 0x100u);
     for (i = 0; i < n; i++)
         dry_l[i] = dry_r[i] = rev[i] = dly[i] = 0.0f;
-    {   /* the 909, straight into the mix: L, R and its voices' sends, then scaled in place */
+    {   /* DRUMS, straight into the mix: L, R and its voices' sends, then scaled in place */
         PROF_T(p9);
-        if (!drum909_active(&d909)) {
-            drum909_render(&d909, mono, mono, mono, (int)n);   /* writes nothing; advances the noise */
-            drum909_pan_settle(&d909);                    /* silent: pans move at once, no glide */
+        if (!drums_active(&drums)) {
+            drums_render(&drums, mono, mono, mono, (int)n);   /* writes nothing; advances the noise */
+            drums_pan_settle(&drums);                    /* silent: pans move at once, no glide */
         } else {
-            drum909_render_st(&d909, dry_l, dry_r, rev, dly, (int)n);
-            mix_targets(PART_909, mix_level[PART_909]);
+            drums_render_st(&drums, dry_l, dry_r, rev, dly, (int)n);
+            mix_targets(PART_DRUMS, mix_level[PART_DRUMS]);
             for (i = 0; i < n; i++)                       /* the kit send: the whole machine, both sides */
                 mono[i] = (dry_l[i] + dry_r[i]) * 0.5f;   /* (centred: L exactly) */
-            scale_glide(dry_l, &mix_glide[PART_909][GL_L], n);   /* then the part's PAN over the kit */
-            scale_glide(dry_r, &mix_glide[PART_909][GL_R], n);
-            scale_glide(rev, &mix_glide[PART_909][GL_VREV], n);
-            scale_glide(dly, &mix_glide[PART_909][GL_VDLY], n);
-            kit_sends(PART_909, mono, n);
+            scale_glide(dry_l, &mix_glide[PART_DRUMS][GL_L], n);   /* then the part's PAN over the kit */
+            scale_glide(dry_r, &mix_glide[PART_DRUMS][GL_R], n);
+            scale_glide(rev, &mix_glide[PART_DRUMS][GL_VREV], n);
+            scale_glide(dly, &mix_glide[PART_DRUMS][GL_VDLY], n);
+            kit_sends(PART_DRUMS, mono, n);
         }
-        PROF_ADD(PR_909, p9);
+        PROF_ADD(PR_DRUMS, p9);
     }
     {
         PROF_T(pb);
-        idle[0] = b303a.idle;                              /* idle: the render writes zeros */
-        bass303_render(&b303a, bb[0], (int)n);
+        idle[0] = sid.idle;                                 /* idle: the render writes zeros */
+        sid_render(&sid, bb[0], (int)n);
         PROF_ADD(2, pb);
     }
     {
         PROF_T(pb);
-        idle[1] = m808b.idle;
-        m808_render(&m808b, bb[1], (int)n);
+        idle[1] = adlib.idle;
+        adlib_render(&adlib, bb[1], (int)n);
         PROF_ADD(3, pb);
     }
     {
         PROF_T(pb);
-        blip_idle = blip.idle;                              /* DWNLO: kbuf is its scratch target (was BREAK's) */
-        blip_render(&blip, kbuf, (int)n);
+        mod_idle = mod.idle;                               /* DWNLO: kbuf is its scratch target (was BREAK's) */
+        mod_render(&mod, kbuf, (int)n);
         PROF_ADD(PR_BRK, pb);
     }
     pt = plat_cycles();
@@ -698,7 +702,7 @@ static void render_sub(float *out_l, float *out_r, uint32_t n)
         add_glide(dly, bb[b], &mix_glide[p][GL_DLY], n);
         meter(p, bb[b], mix_level[p], n);
     }
-    if (!blip_idle) {                                      /* DWNLO: blip's own mix (not in bb[]) */
+    if (!mod_idle) {                                      /* DWNLO: MOD's own mix (not in bb[]) */
         mix_targets(PART_BRK, mix_level[PART_BRK]);
         add_glide(dry_l, kbuf, &mix_glide[PART_BRK][GL_L], n);
         add_glide(dry_r, kbuf, &mix_glide[PART_BRK][GL_R], n);
@@ -780,11 +784,11 @@ void engine_init(pattern_t *patterns, song_t *song, lane_t *lanes, const sound_t
     int p;
     for (p = 0; p < NPARTS * NDRUM; p++)
         prob[p / NDRUM][p % NDRUM] = 100;             /* every step plays, until a lane says */
-    drum909_init(&d909);
-    drum808_init(&d808);
-    bass303_init(&b303a);
-    m808_init(&m808b);
-    blip_init(&blip);
+    drums_init(&drums);
+    dmg_init(&dmg);
+    sid_init(&sid);
+    adlib_init(&adlib);
+    mod_init(&mod);
     fxbus_init(&fx, dly_buf, DLY_LEN);
     master_init(&mst);
     seq_init(&seq, patterns);

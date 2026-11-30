@@ -12,15 +12,8 @@ expect hit0.1.0 0
 expect songlen 2
 expect tempo 120
 expect lanes 1
-# the 909 kick: its pan 8 -> 10, the sends at none
-expect sound0.0.10 30
-expect sound0.0.8 0
-expect sound0.0.9 0
-# the 909 snare: DECAY in at 3 (its default), the rest up one
-expect sound0.1.4 70
-expect sound0.1.7 50
-expect sound0.1.9 90
-expect sound0.1.3 41
+# CHiP-FM1: the 909 kick pan-shift and snare DECAY-insert migrations are gone with the 909 -- DRUMS'
+# KICK and SNARE just take voice 0/1's raw stored pots as they are
 # the 808 kick: its pan 7 -> 9, the sends at none
 expect sound1.0.0 100
 expect sound1.0.9 20
@@ -40,8 +33,6 @@ tap SAVE
 wait 300
 reboot
 wait 300
-expect sound0.0.10 30
-expect sound0.1.4 70
 expect sound1.0.9 20
 expect songlen 2
 expect lanes 1

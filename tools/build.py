@@ -42,7 +42,7 @@ CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-fu
 # build (-ffp-contract=off) computes the same samples
 FPU = ["-mcpu=r3", "-mfprev1", "-ffp-contract=off"]
 # the DSP, the sequencer and the audio engine: separate units at -O2
-O2_UNITS = ["dsp/drum909.c", "dsp/drum808.c", "dsp/bass303.c", "dsp/bass808m.c", "dsp/blip.c", "dsp/fxbus.c", "dsp/master.c",
+O2_UNITS = ["dsp/drums.c", "dsp/dmg.c", "dsp/sid.c", "dsp/adlib.c", "dsp/mod.c", "dsp/fxbus.c", "dsp/master.c",
             "seq/sequencer.c", "seq/tb3po.c", "seq/pattern.c", "seq/motion.c", "app/engine.c"]
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*\t(.*)$")
 
@@ -127,12 +127,13 @@ def tc_all(*cmds):
 
 
 def generate():
-    """generated headers: the font (Felucca's), the 909's samples and tables, the break bank"""
+    """generated headers: the font (Felucca's), the 909's samples and tables, the break bank.
+    CHiP-FM1: the boot splash (firmware/src/boot_splash.c) is pure procedural fire/text now, no
+    baked art - gen_dwnlo_splash.py and its output are gone from this list"""
     GEN.mkdir(parents=True, exist_ok=True)
     tools = SRC / "tools"
     cmds = [[tools / "gen_font.py", GEN / "felucca_font.h"],
             [tools / "gen_drum_samples.py", GEN / "x0x_drum_samples.h"],
-            [tools / "gen_dwnlo_splash.py", GEN / "dwnlo_splash_art.h"],
             [tools / "gen_words.py", SRC / "firmware" / "words.tsv", SRC / "web" / "words", GEN / "ann_words.h"]]
     procs = [subprocess.Popen([sys.executable, *map(str, c)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True) for c in cmds]
@@ -143,7 +144,7 @@ def generate():
             failed.append(c[0].name)
     if failed:
         raise SystemExit(f"build: {', '.join(failed)} failed")
-    # DWNLO: no break bank to generate - BREAK's part slot is blip now (blip.c)
+    # DWNLO: no break bank to generate - BREAK's part slot is CHiP-FM1's MOD now (dsp/mod.c)
 
 
 # ---- update loader

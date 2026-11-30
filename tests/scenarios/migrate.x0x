@@ -10,15 +10,9 @@ expect hit0.0.32 0
 expect hit0.0.63 0
 expect gate0.0 1
 expect gate0.32 0
-# the SD's pots moved up one for DECAY (its default, 41): LEVEL (100, turned to 105 recording), PAN 30
-expect sound0.1.3 41
-expect sound0.1.4 105
-expect sound0.1.9 30
-# the lane on the SD's LEVEL followed it, its 32 steps kept, the new ones empty
+# CHiP-FM1: the 909 SD-DECAY pot migration is gone with the 909 -- voice 1's raw stored pots and lane
+# just land on DRUMS' SNARE as they are, at their original (pre-shift) indices
 expect lanes 1
-expect laneval0.1.4.3 102
-expect laneval0.1.4.5 105
-expect laneval0.1.4.40 255
 # the song
 expect songlen 2
 expect songbar2.0 16
@@ -35,10 +29,8 @@ wait 100
 expect pattern 1
 expect hit0.0.31 1
 expect hit0.0.1 0
-expect laneval0.1.4.5 105
 tap HOME
 tapkey w15
 wait 50
 expect hit0.0.1 1
-expect sound0.1.4 105
 expect songbar2.0 16

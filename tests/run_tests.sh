@@ -1,9 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# X0X host tests: the maths, the sequencer + TB-3PO (against schwung-tb3po), each engine
-# against its reference implementation, and the whole firmware app in the simulator
-# (tests/scenarios/*.x0x: UI, patterns, persistence, MIDI clock), with screenshots and
-# audio in build/scenarios/. Needs the reference sources (see tests/host/run_*.sh).
+# X0X / CHiP-FM1 host tests: the maths, the sequencer + TB-3PO (against schwung-tb3po), and the
+# whole firmware app in the simulator (tests/scenarios/*.x0x: UI, patterns, persistence, MIDI
+# clock), with screenshots and audio in build/scenarios/. CHiP-FM1's five engines (DRUMS, DMG,
+# SID, ADLIB, MOD) are original designs with no reference implementation to run against.
 #   tests/run_tests.sh
 set -u
 cd "$(dirname "$0")/.."
@@ -38,19 +38,19 @@ seq_test() {
 }
 run sequencer seq_test
 run encoder sh -c "$CC -O2 -w -Ifirmware/hal -o $OUT/encoder_test tests/host/encoder_test.c && $OUT/encoder_test"
-run bass303_lite sh -c "$CC -std=c99 -O2 -ffp-contract=off -w -Ifirmware/src/dsp -Ifirmware/src -o $OUT/bass303_lite_test tests/host/bass303_lite_test.c firmware/src/dsp/bass303.c -lm && $OUT/bass303_lite_test"
 run uac sh -c "$CC -O2 -w -Ifirmware/src -Ifirmware/hal -o $OUT/uac_test tests/host/uac_test.c -lm && $OUT/uac_test"
 run trs sh -c "$CC -O2 -w -Ifirmware/src -Ifirmware/hal -o $OUT/trs_test tests/host/trs_test.c && $OUT/trs_test"
 run undo sh -c "$CC -O2 -Wall -Wextra -Wno-unused-function -o $OUT/undo_test tests/host/undo_test.c && $OUT/undo_test"
 run lz sh -c "$CC $W -o $OUT/lz_test tests/host/lz_test.c && $OUT/lz_test"
 run motion sh -c "$CC $W -o $OUT/motion_test tests/host/motion_test.c firmware/src/seq/motion.c && $OUT/motion_test"
-run drum-pan sh -c "$CC -O2 -ffp-contract=off -w -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/drum_pan_test tests/host/drum_pan_test.c firmware/src/dsp/drum909.c firmware/src/dsp/drum808.c -lm && $OUT/drum_pan_test"
+run drum-pan sh -c "$CC -O2 -ffp-contract=off -w -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/drum_pan_test tests/host/drum_pan_test.c firmware/src/dsp/drums.c firmware/src/dsp/dmg.c -lm && $OUT/drum_pan_test"
 run stereo sh -c "$CC -O2 -ffp-contract=off -w -Ifirmware/src/dsp -Ifirmware/src -Ibuild/gen -o $OUT/stereo_test tests/host/stereo_test.c firmware/src/dsp/master.c firmware/src/dsp/fxbus.c -lm && $OUT/stereo_test"
 run master sh -c "$CC $W -Wno-double-promotion -o $OUT/master_test tests/host/master_test.c firmware/src/dsp/master.c -lm && $OUT/master_test"
-for t in drum909 drum808 bass303; do
-    [ -f "tests/host/run_$t.sh" ] && run "$t" sh "tests/host/run_$t.sh"
-done
+# CHiP-FM1: no reference-implementation loop left here - DRUMS, DMG, SID, ADLIB and MOD are all
+# original designs (no circuit model or port to check against, the way drum909/drum808/bass303
+# used to be)
 run storage sh -c "$CC -O2 -o $OUT/storage_test tests/storage_test.c && $OUT/storage_test"
+run flash-ok sh -c "$CC -std=c99 -Wall -Wextra -Werror -o $OUT/flash_ok_test tests/host/flash_ok_test.c && $OUT/flash_ok_test"   # firmware/hal/fm1_flash_ok.h: the flash parts the storage may use
 # backup and restore over USB (firmware/src/backup.c) on storage.c over a simulated flash: the stream's frames, a
 # restore refused, cut or damaged changing nothing, SEL restoring it all, a power cut at each write: the old project
 # or the new, whole. Then tools/dwnlo_backup.py against a simulated DWNLO, on that image
